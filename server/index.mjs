@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { groqProxyHandler, initKey } from './groqProxy.mjs';
+import { partnerReportHandler } from './partner.mjs';
 
 const distPath = fileURLToPath(new URL('../dist', import.meta.url));
 const indexHtmlPath = join(distPath, 'index.html');
@@ -27,6 +28,8 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/groq', groqProxyHandler);
 
+app.get('/api/partner/report/:token', partnerReportHandler);
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: { code: 'not_found', message: 'Unknown API route.' } });
 });
@@ -36,6 +39,9 @@ if (existsSync(distPath)) {
 
   app.use((req, res, next) => {
     if (req.method === 'GET' && req.accepts('html')) {
+      if (req.path.startsWith('/partner/')) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      }
       res.sendFile(indexHtmlPath);
       return;
     }

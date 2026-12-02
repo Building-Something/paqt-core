@@ -13,6 +13,7 @@ import { bindHistoryToUser, unbindHistoryToUser, wipeLocalHistory } from '../ser
 import { clearRemoteHistory } from '../services/supabaseHistoryService';
 import { clearCheckpoints } from '../services/checkpointService';
 import { purgeSubscriptions } from '../services/entitlementService';
+import { clearStoredReferral, getStoredReferral } from '../services/referralService';
 
 export interface AuthActionResult {
   ok: boolean;
@@ -269,10 +270,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) {
       return { ok: false, pendingConfirmation: false, error: 'Supabase is not configured.' };
     }
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    // The database trigger turns this metadata into the immutable first-touch
+    // attribution row. It is sent only when a live 60-day referral exists.
+    const referral = getStoredReferral();
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      ...(referral
+        ? {
+            options: {
+              data: {
+                ref_code: referral.code,
+                ref_at: referral.clickedAt,
+                ref_source: referral.source,
+              },
+            },
+          }
+        : {}),
+    });
     if (error) {
       return { ok: false, pendingConfirmation: false, error: friendlyAuthError(error.message) };
     }
+    clearStoredReferral();
     return { ok: true, pendingConfirmation: !data.session, error: null };
   }, []);
 

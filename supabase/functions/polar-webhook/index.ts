@@ -158,6 +158,9 @@ async function dispatch(admin: Admin, event: NormalizedBillingEvent): Promise<Pr
         periodEnd: refreshed?.subscription.currentPeriodEnd ?? event.subscription?.currentPeriodEnd ?? null,
         occurredAt: event.occurredAt,
       });
+      const providerProductId =
+        refreshed?.subscription.providerProductId ?? event.subscription?.providerProductId ?? null;
+      await recordReferralSale(admin, event, booked.user_id ?? userId, providerProductId);
       return { handled: true, userId: booked.user_id ?? userId };
     }
 
@@ -183,6 +186,44 @@ async function dispatch(admin: Admin, event: NormalizedBillingEvent): Promise<Pr
     default:
       console.debug('[polar-webhook] ignored event type:', type);
       return { handled: false };
+  }
+}
+
+/**
+ * Attributes the first paid order to a marketing agent, if the buyer signed up
+ * through one. The database owns every rule that matters — first-touch, the
+ * 60-day window, and "first purchase only" via the unique referral id — so a
+ * renewal, an organic customer, or a replayed delivery is a no-op here.
+ *
+ * This is tracking, not entitlement: a failure is logged and swallowed so it can
+ * never stop a payment being booked or a plan being granted.
+ */
+async function recordReferralSale(
+  admin: Admin,
+  event: NormalizedBillingEvent,
+  userId: string | null,
+  providerProductId: string | null,
+): Promise<void> {
+  if (!userId || !event.paymentRef) {
+    return;
+  }
+  try {
+    const { error } = await admin.rpc('paqt_record_referral_sale', {
+      p_sale: {
+        provider: 'polar',
+        provider_order_id: event.paymentRef,
+        provider_product_id: providerProductId,
+        user_id: userId,
+        amount: event.paymentAmount,
+        currency: event.paymentCurrency,
+        occurred_at: event.occurredAt,
+      },
+    });
+    if (error) {
+      console.warn('[polar-webhook] referral sale not recorded:', error.message);
+    }
+  } catch (err) {
+    console.warn('[polar-webhook] referral sale failed:', (err as Error)?.message);
   }
 }
 

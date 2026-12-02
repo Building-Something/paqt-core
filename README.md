@@ -102,7 +102,7 @@ Paqt uses **Supabase** for authentication and account storage. Sign-up/sign-in a
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
    VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
    ```
-3. Open the Dashboard **SQL editor**, paste the contents of `supabase/schema.sql`, and run it. That file creates the `documents` table with per-user RLS (users only ever read/write their own rows) and extracted-page-text retention. Then run `supabase/storage.sql` to create the private `documents` bucket and its owner-scoped policies for previews/PDFs. (If `storage.sql` reports `permission denied for schema storage`, your editor role can't touch the managed `storage` schema — create the bucket named `documents` (private) via the Dashboard **Storage** UI instead, then skip that file; everything except PDF retention/thumbnails still works.)
+3. Open the Dashboard **SQL editor**, paste the contents of `supabase/schema.sql`, and run it. That file creates the `documents` table with per-user RLS (users only ever read/write their own rows) and extracted-page-text retention. Then run `supabase/storage.sql` to create the private `documents` bucket and its owner-scoped policies for previews/PDFs. (If `storage.sql` reports `permission denied for schema storage`, your editor role can't touch the managed `storage` schema — create the bucket named `documents` (private) via the Dashboard **Storage** UI instead, then skip that file; everything except PDF retention/thumbnails still works.) Billing and referral features are added by the files under `supabase/migrations/`; run them in filename order.
 4. Restart `npm run dev` (`.env` is read at boot).
 
 ### How history is stored (the storage-efficient model)
@@ -116,6 +116,98 @@ To keep the free tier healthy across a 300–500 user base, Paqt stores a compac
 - **Budgets (trimmed automatically, oldest first):** ≤ 40 history rows per user, ≤ 15 previews per user, ≤ 10 stored PDFs per user. Trimming only removes the blobs; the rows (with findings) and history stay intact.
 
 Signed-out users can still run the whole workspace, but nothing persists to the cloud until they sign in.
+
+## Marketing referral tracking
+
+Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **per-agent commission** owed on that first payment. Each agent has their own rate (25% by default; commonly 10% or 15%). Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
+
+For copy-paste SQL to create, update, inspect, and retire agents, see **[docs/PARTNER_SQL.md](docs/PARTNER_SQL.md)**.
+
+The database side lives in these migrations:
+
+- `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
+- `supabase/migrations/20261202000200_referral_commission.sql` — the per-agent `commission_rate` (default `0.25`), nearest-cent commission calculation, and commission fields in the portal report and admin view.
+- `supabase/migrations/20261202000300_short_portal_tokens.sql` — short, typeable portal links such as `/partner/smiti-3f9a2c7b1d4e`.
+- `supabase/migrations/20261202000400_monthly_referral_report.sql` — month-by-month reporting for manual commission payments.
+- `supabase/migrations/20261202000500_per_agent_commission_rates.sql` — percent-based helpers for creating an agent with a rate and changing it later.
+
+### Create an agent (SQL editor)
+
+```sql
+-- 25% by default
+select public.paqt_create_marketing_agent('smiti', 'Smiti Sharma', 'smiti@example.com');
+
+-- or choose a rate: 10 = 10%, 15 = 15%, decimals such as 12.5 are allowed
+select public.paqt_create_marketing_agent('smita', 'Smita Sharma', 'smita@example.com', 15);
+```
+
+Change an existing agent's rate without touching their referrals, sales, or portal link:
+
+```sql
+select public.paqt_set_marketing_agent_commission('smiti', 10);
+select public.paqt_set_marketing_agent_commission('smita', 15);
+```
+
+Rates are percentages from `0` to `100`; the database stores the fractional form (`0.10`, `0.15`). Because commission is derived from the agent's current rate, changing it recalculates that agent's reported commission for all recorded first purchases, including earlier months — set the intended rate before paying a month out. The portal reads the rate automatically, so nothing else needs redeploying.
+
+The result includes `portal_token` and `portal_path` **once** — copy the link before dismissing it. Only a SHA-256 hash is stored, so the raw token cannot be recovered later. The agent's referral link is:
+
+```
+https://<your-domain>/?ref=smiti
+https://<your-domain>/r/smiti
+```
+
+Their portal link is short and typeable:
+
+```
+https://<your-domain>/partner/smiti-3f9a2c7b1d4e
+```
+
+The `smiti-` prefix comes from the agent code; the 12 random hex characters are the secret. Legacy 64-character portal links still work, but rotating an agent switches them to the short format.
+
+`?=smiti` is also accepted for compatibility with short links. Codes are lowercase letters/digits/`_`/`-`, 2–40 characters. To revoke a leaked link (referrals and sales stay attached to the agent), run:
+
+```sql
+select public.paqt_rotate_marketing_agent_token('smiti');
+```
+
+### Attribution rules
+
+- **First touch wins.** The browser stores the first valid code it sees in `localStorage` (`paqt.referral.v1`) and never replaces it with a later click.
+- **60-day window** from the original click. After that the stored code is discarded and a fresh click can start a new attribution.
+- **Captured at signup.** `AuthContext.signUp` forwards the code as Supabase user metadata; a trigger on `auth.users` writes one immutable `referrals` row. Existing users are never attributed retroactively, and a user cannot be re-attributed.
+- **First purchase only.** The Polar webhook calls `paqt_record_referral_sale` on `order.paid`; a unique constraint on the referral makes renewals and upgrades no-ops. Customers who sign up but never buy appear as `signed_up` with no amount.
+- **Per-agent commission.** Each agent has their own `commission_rate` (default `0.25`, i.e. 25%). Commission is `round(first_purchase_amount × commission_rate)` in minor units, so a $39.00 first payment earns $9.75 at 25%, $3.90 at 10%, or $5.85 at 15%. Renewals and upgrades earn nothing because they cannot create a `referral_sales` row.
+- **No refunds by design.** Paqt has no refund flow; a cancellation does not remove the recorded first sale or its commission.
+
+### Agent portal
+
+Each agent gets a separate read-only link, for example `/partner/smiti-3f9a2c7b1d4e`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, commission per sale, status, signups, paid customers, first-purchase revenue, total commission, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
+
+The portal opens on the **current month** and lets the agent move to earlier months. Add `?month=YYYY-MM` to deep-link a month, or omit it for the current one:
+
+```
+/partner/smiti-3f9a2c7b1d4e?month=2026-11
+```
+
+Months are UTC calendar months. A first purchase is counted in the month it was paid, which is the month its commission is paid in; unpaid signups are counted in the month they signed up. Each month's summary shows signups, paid customers, first-purchase revenue, commission, and how many of that month's signups have paid by now. Payouts themselves are still manual — the portal only reports what is owed for the selected month.
+
+Admins can inspect every agent in the SQL editor:
+
+```sql
+select
+  code,
+  name,
+  commission_percent,
+  signups,
+  paid_customers,
+  first_purchase_revenue,
+  commission_owed
+from public.marketing_agent_summary
+order by commission_owed desc;
+```
+
+Agents must never be given Supabase dashboard credentials or table access. Share only their `/partner/<token>` link.
 
 ## AI rate limiting
 
