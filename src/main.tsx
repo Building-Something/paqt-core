@@ -4,8 +4,11 @@ import { Analytics } from '@vercel/analytics/react';
 import './index.css';
 import App from './App';
 import { configureWorker } from './services/pdfService';
+import { captureReferralFromLocation } from './services/referralService';
 
 configureWorker();
+// First touch must be recorded before any route or analytics code runs.
+captureReferralFromLocation();
 
 const RUNTIME_ERRORS_KEY = 'paqt.lastErrors';
 

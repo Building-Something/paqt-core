@@ -266,6 +266,45 @@ describe('books money from order events', () => {
     expect(payment.p_payment.amount).toBe(2999);
   });
 
+  it('attributes a first paid order to the referring agent', async () => {
+    const raw = envelope('order.paid', {
+      id: 'order_ref',
+      amount: 3900,
+      currency: 'usd',
+      subscription_id: 'sub_paid',
+      metadata: { paqt_user_id: 'user-1' },
+    });
+    await handler(post(raw));
+
+    const call = db.rpcCalls.find((c) => c.name === 'paqt_record_referral_sale');
+    expect(call).toBeDefined();
+    expect(call!.args.p_sale).toMatchObject({
+      provider: 'polar',
+      provider_order_id: 'order_ref',
+      user_id: 'user-1',
+      amount: 3900,
+      currency: 'usd',
+    });
+  });
+
+  it('does not fail the payment when referral tracking is unavailable', async () => {
+    // Referral tracking is analytics, not entitlement. A missing migration or a
+    // transient database error must not make Polar retry a payment forever.
+    db.rpcErrors.paqt_record_referral_sale = { message: 'relation does not exist' };
+    const raw = envelope('order.paid', {
+      id: 'order_ref_down',
+      amount: 3900,
+      currency: 'usd',
+      subscription_id: 'sub_paid',
+      metadata: { paqt_user_id: 'user-1' },
+    });
+
+    const res = await handler(post(raw));
+
+    expect(res.status).toBe(200);
+    expect(rpcCallCount(db, 'paqt_record_payment')).toBe(1);
+  });
+
   it('ties the payment to the subscription the order paid for', async () => {
     // An order carries only a reference, so if that id is dropped the money lands
     // in the ledger with nothing to attribute a renewal to.

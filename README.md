@@ -102,7 +102,7 @@ Paqt uses **Supabase** for authentication and account storage. Sign-up/sign-in a
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
    VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
    ```
-3. Open the Dashboard **SQL editor**, paste the contents of `supabase/schema.sql`, and run it. That file creates the `documents` table with per-user RLS (users only ever read/write their own rows) and extracted-page-text retention. Then run `supabase/storage.sql` to create the private `documents` bucket and its owner-scoped policies for previews/PDFs. (If `storage.sql` reports `permission denied for schema storage`, your editor role can't touch the managed `storage` schema — create the bucket named `documents` (private) via the Dashboard **Storage** UI instead, then skip that file; everything except PDF retention/thumbnails still works.)
+3. Open the Dashboard **SQL editor**, paste the contents of `supabase/schema.sql`, and run it. That file creates the `documents` table with per-user RLS (users only ever read/write their own rows) and extracted-page-text retention. Then run `supabase/storage.sql` to create the private `documents` bucket and its owner-scoped policies for previews/PDFs. (If `storage.sql` reports `permission denied for schema storage`, your editor role can't touch the managed `storage` schema — create the bucket named `documents` (private) via the Dashboard **Storage** UI instead, then skip that file; everything except PDF retention/thumbnails still works.) Billing and referral features are added by the files under `supabase/migrations/`; run them in filename order.
 4. Restart `npm run dev` (`.env` is read at boot).
 
 ### How history is stored (the storage-efficient model)
@@ -116,6 +116,51 @@ To keep the free tier healthy across a 300–500 user base, Paqt stores a compac
 - **Budgets (trimmed automatically, oldest first):** ≤ 40 history rows per user, ≤ 15 previews per user, ≤ 10 stored PDFs per user. Trimming only removes the blobs; the rows (with findings) and history stay intact.
 
 Signed-out users can still run the whole workspace, but nothing persists to the cloud until they sign in.
+
+## Marketing referral tracking
+
+Paqt can attribute new signups to a marketing agent and record the **first subscription purchase** of each referred user. This is tracking only: no commission, payout, or refund math runs here, and Razorpay paths are untouched (Polar `order.paid` is the only writer).
+
+The database side lives in `supabase/migrations/20261202000100_referral_tracking.sql` and creates `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the read-only report function.
+
+### Create an agent (SQL editor)
+
+```sql
+select public.paqt_create_marketing_agent('smiti', 'Smiti Sharma', 'smiti@example.com');
+```
+
+The result includes `portal_token` and `portal_path` **once** — copy the link before dismissing it. Only a SHA-256 hash is stored, so the raw token cannot be recovered later. The agent's link is:
+
+```
+https://<your-domain>/?ref=smiti
+https://<your-domain>/r/smiti
+```
+
+`?=smiti` is also accepted for compatibility with short links. Codes are lowercase letters/digits/`_`/`-`, 2–40 characters. To revoke a leaked link (referrals and sales stay attached to the agent), run:
+
+```sql
+select public.paqt_rotate_marketing_agent_token('smiti');
+```
+
+### Attribution rules
+
+- **First touch wins.** The browser stores the first valid code it sees in `localStorage` (`paqt.referral.v1`) and never replaces it with a later click.
+- **60-day window** from the original click. After that the stored code is discarded and a fresh click can start a new attribution.
+- **Captured at signup.** `AuthContext.signUp` forwards the code as Supabase user metadata; a trigger on `auth.users` writes one immutable `referrals` row. Existing users are never attributed retroactively, and a user cannot be re-attributed.
+- **First purchase only.** The Polar webhook calls `paqt_record_referral_sale` on `order.paid`; a unique constraint on the referral makes renewals and upgrades no-ops. Customers who sign up but never buy appear as `signed_up` with no amount.
+- **No refunds by design.** Paqt has no refund flow; a cancellation does not remove the recorded first sale.
+
+### Agent portal
+
+Each agent gets a separate read-only link, for example `/partner/<64-hex-token>`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, status, signups, paid customers, revenue, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
+
+Admins can inspect every agent in the SQL editor:
+
+```sql
+select * from public.marketing_agent_summary order by signups desc;
+```
+
+Agents must never be given Supabase dashboard credentials or table access. Share only their `/partner/<token>` link.
 
 ## AI rate limiting
 
