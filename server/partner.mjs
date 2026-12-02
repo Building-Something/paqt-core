@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js';
 // plus 12 random hex characters. The original 64-hex tokens remain valid so
 // links handed out before the format changed keep working.
 const TOKEN_PATTERN = /^(?:[a-f0-9]{64}|[a-z0-9][a-z0-9_-]{0,39}-[a-f0-9]{12})$/;
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 60;
 
@@ -96,8 +97,14 @@ export async function partnerReportHandler(req, res) {
     return;
   }
 
+  const requestedMonth = String(req.query?.month ?? '').trim();
+  const month = MONTH_PATTERN.test(requestedMonth) ? requestedMonth : null;
+
   try {
-    const { data, error } = await client.rpc('paqt_partner_report', { p_token: token });
+    const { data, error } = await client.rpc('paqt_partner_report', {
+      p_token: token,
+      p_month: month,
+    });
     if (error) {
       console.error('[paqt] paqt_partner_report failed:', error.message);
       res.status(503).json({

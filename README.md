@@ -126,6 +126,7 @@ The database side lives in three migrations:
 - `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
 - `supabase/migrations/20261202000200_referral_commission.sql` — the per-agent `commission_rate` (default `0.25`), nearest-cent commission calculation, and commission fields in the portal report and admin view.
 - `supabase/migrations/20261202000300_short_portal_tokens.sql` — short, typeable portal links such as `/partner/smiti-3f9a2c7b1d4e`.
+- `supabase/migrations/20261202000400_monthly_referral_report.sql` — month-by-month reporting for manual commission payments.
 
 ### Create an agent (SQL editor)
 
@@ -166,6 +167,14 @@ select public.paqt_rotate_marketing_agent_token('smiti');
 ### Agent portal
 
 Each agent gets a separate read-only link, for example `/partner/smiti-3f9a2c7b1d4e`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, commission per sale, status, signups, paid customers, first-purchase revenue, total commission, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
+
+The portal opens on the **current month** and lets the agent move to earlier months. Add `?month=YYYY-MM` to deep-link a month, or omit it for the current one:
+
+```
+/partner/smiti-3f9a2c7b1d4e?month=2026-11
+```
+
+Months are UTC calendar months. A first purchase is counted in the month it was paid, which is the month its commission is paid in; unpaid signups are counted in the month they signed up. Each month's summary shows signups, paid customers, first-purchase revenue, commission, and how many of that month's signups have paid by now. Payouts themselves are still manual — the portal only reports what is owed for the selected month.
 
 Admins can inspect every agent in the SQL editor:
 

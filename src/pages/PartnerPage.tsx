@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, BadgePercent, BarChart3, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  BadgePercent,
+  BarChart3,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/feedback';
 import { MarketingFooter } from '../components/MarketingNav';
@@ -26,14 +36,36 @@ interface PartnerReferral {
   status: 'paid' | 'signed_up';
 }
 
+interface PartnerMonth {
+  month: string;
+  label: string;
+  is_current: boolean;
+  signups: number;
+  paid_customers: number;
+  first_purchase_revenue: number;
+  commission: number;
+}
+
+interface PartnerPeriod {
+  month: string;
+  label: string;
+  is_current: boolean;
+  starts_at: number;
+  ends_at: number;
+  available_months: PartnerMonth[];
+}
+
 interface PartnerReport {
   ok: boolean;
   agent?: { code: string; name: string };
+  period?: PartnerPeriod;
   summary?: PartnerSummary;
   referrals?: PartnerReferral[];
   generated_at?: number;
   reason?: string;
 }
+
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 function formatMoney(amount: number | null, currency: string | null): string {
   if (amount == null) {
@@ -89,9 +121,13 @@ function setNoIndex() {
  */
 export function PartnerPage() {
   const { token } = useParams<{ token: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [report, setReport] = useState<PartnerReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const monthParam = searchParams.get('month');
+  const requestedMonth = monthParam && MONTH_PATTERN.test(monthParam) ? monthParam : null;
 
   useEffect(() => setNoIndex(), []);
 
@@ -104,9 +140,11 @@ export function PartnerPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/partner/report/${encodeURIComponent(token)}`, {
-        headers: { accept: 'application/json' },
-      });
+      const query = requestedMonth ? `?month=${encodeURIComponent(requestedMonth)}` : '';
+      const response = await fetch(
+        `/api/partner/report/${encodeURIComponent(token)}${query}`,
+        { headers: { accept: 'application/json' } },
+      );
       const body = (await response.json().catch(() => null)) as PartnerReport | null;
       if (!response.ok || !body?.ok) {
         setError(
@@ -124,13 +162,30 @@ export function PartnerPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, requestedMonth]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const commissionRate = report?.summary?.commission_rate ?? 0.25;
+  const period = report?.period;
+  const months = period?.available_months ?? [];
+  const monthIndex = period ? months.findIndex((entry) => entry.month === period.month) : -1;
+  // Months are newest first, so the next array item is the previous month.
+  const olderMonth = monthIndex >= 0 ? months[monthIndex + 1]?.month : undefined;
+  const newerMonth = monthIndex > 0 ? months[monthIndex - 1]?.month : undefined;
+  const currentMonth = months.find((entry) => entry.is_current)?.month;
+
+  const goToMonth = (month: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (!month || month === currentMonth) {
+      next.delete('month');
+    } else {
+      next.set('month', month);
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background">
@@ -190,6 +245,66 @@ export function PartnerPage() {
                 </Button>
               </div>
 
+              {period ? (
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CalendarDays className="size-4 text-primary" aria-hidden="true" />
+                    <span className="text-sm font-semibold text-foreground">{period.label}</span>
+                    {period.is_current ? (
+                      <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                        Current month
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-primary underline-offset-2 hover:underline"
+                        onClick={() => goToMonth(null)}
+                      >
+                        Back to current month
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="px-2"
+                      disabled={!olderMonth}
+                      onClick={() => goToMonth(olderMonth ?? null)}
+                      aria-label="Previous month"
+                    >
+                      <ChevronLeft className="size-4" aria-hidden="true" />
+                    </Button>
+                    <select
+                      aria-label="Select month"
+                      className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                      value={period.month}
+                      onChange={(event) => goToMonth(event.target.value)}
+                    >
+                      {months.map((entry) => (
+                        <option key={entry.month} value={entry.month}>
+                          {entry.label}
+                          {entry.is_current ? ' (current)' : ''}
+                          {entry.commission > 0
+                            ? ` — ${formatMoney(entry.commission, report.summary?.currency ?? null)}`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="px-2"
+                      disabled={!newerMonth}
+                      onClick={() => goToMonth(newerMonth ?? null)}
+                      aria-label="Next month"
+                    >
+                      <ChevronRight className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <Stat icon={<Users className="size-4" />} label="Signups" value={String(report.summary.signups)} />
                 <Stat
@@ -209,14 +324,16 @@ export function PartnerPage() {
                 />
                 <Stat
                   icon={<ArrowRight className="size-4" />}
-                  label="Conversion"
+                  label="Signup conversion"
                   value={`${report.summary.conversion_rate.toFixed(1)}%`}
                 />
               </div>
 
               <div className="card mt-6 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-                  <h2 className="text-sm font-semibold text-foreground">Referred customers</h2>
+                  <h2 className="text-sm font-semibold text-foreground">
+                    {period ? `Activity in ${period.label}` : 'Referred customers'}
+                  </h2>
                   <span className="text-xs text-muted-foreground">
                     Emails are masked. First subscription purchase only. Commission:{' '}
                     {formatPercent(commissionRate)} of the first payment.
@@ -276,9 +393,13 @@ export function PartnerPage() {
                   </div>
                 ) : (
                   <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                    No referrals yet. Share your link and new signups will appear here.
+                    No referral activity in {period?.label ?? 'this month'}.
                   </p>
                 )}
+                <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                  Paid entries appear in the month of purchase. Unpaid signups appear in the month
+                  they signed up.
+                </p>
               </div>
 
               {report.generated_at ? (
