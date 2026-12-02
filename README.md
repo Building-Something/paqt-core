@@ -119,20 +119,34 @@ Signed-out users can still run the whole workspace, but nothing persists to the 
 
 ## Marketing referral tracking
 
-Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **25% commission** owed on that first payment. Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
+Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **per-agent commission** owed on that first payment. Each agent has their own rate (25% by default; commonly 10% or 15%). Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
 
-The database side lives in three migrations:
+The database side lives in these migrations:
 
 - `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
 - `supabase/migrations/20261202000200_referral_commission.sql` — the per-agent `commission_rate` (default `0.25`), nearest-cent commission calculation, and commission fields in the portal report and admin view.
 - `supabase/migrations/20261202000300_short_portal_tokens.sql` — short, typeable portal links such as `/partner/smiti-3f9a2c7b1d4e`.
 - `supabase/migrations/20261202000400_monthly_referral_report.sql` — month-by-month reporting for manual commission payments.
+- `supabase/migrations/20261202000500_per_agent_commission_rates.sql` — percent-based helpers for creating an agent with a rate and changing it later.
 
 ### Create an agent (SQL editor)
 
 ```sql
+-- 25% by default
 select public.paqt_create_marketing_agent('smiti', 'Smiti Sharma', 'smiti@example.com');
+
+-- or choose a rate: 10 = 10%, 15 = 15%, decimals such as 12.5 are allowed
+select public.paqt_create_marketing_agent('smita', 'Smita Sharma', 'smita@example.com', 15);
 ```
+
+Change an existing agent's rate without touching their referrals, sales, or portal link:
+
+```sql
+select public.paqt_set_marketing_agent_commission('smiti', 10);
+select public.paqt_set_marketing_agent_commission('smita', 15);
+```
+
+Rates are percentages from `0` to `100`; the database stores the fractional form (`0.10`, `0.15`). Because commission is derived from the agent's current rate, changing it recalculates that agent's reported commission for all recorded first purchases, including earlier months — set the intended rate before paying a month out. The portal reads the rate automatically, so nothing else needs redeploying.
 
 The result includes `portal_token` and `portal_path` **once** — copy the link before dismissing it. Only a SHA-256 hash is stored, so the raw token cannot be recovered later. The agent's referral link is:
 
@@ -161,7 +175,7 @@ select public.paqt_rotate_marketing_agent_token('smiti');
 - **60-day window** from the original click. After that the stored code is discarded and a fresh click can start a new attribution.
 - **Captured at signup.** `AuthContext.signUp` forwards the code as Supabase user metadata; a trigger on `auth.users` writes one immutable `referrals` row. Existing users are never attributed retroactively, and a user cannot be re-attributed.
 - **First purchase only.** The Polar webhook calls `paqt_record_referral_sale` on `order.paid`; a unique constraint on the referral makes renewals and upgrades no-ops. Customers who sign up but never buy appear as `signed_up` with no amount.
-- **25% commission.** Each agent’s `commission_rate` defaults to `0.25`. Commission is `round(first_purchase_amount × commission_rate)` in minor units, so a $39.00 first payment earns $9.75 and a $59.00 payment earns $14.75. Renewals and upgrades earn nothing because they cannot create a `referral_sales` row.
+- **Per-agent commission.** Each agent has their own `commission_rate` (default `0.25`, i.e. 25%). Commission is `round(first_purchase_amount × commission_rate)` in minor units, so a $39.00 first payment earns $9.75 at 25%, $3.90 at 10%, or $5.85 at 15%. Renewals and upgrades earn nothing because they cannot create a `referral_sales` row.
 - **No refunds by design.** Paqt has no refund flow; a cancellation does not remove the recorded first sale or its commission.
 
 ### Agent portal
@@ -182,7 +196,7 @@ Admins can inspect every agent in the SQL editor:
 select
   code,
   name,
-  commission_rate,
+  commission_percent,
   signups,
   paid_customers,
   first_purchase_revenue,
