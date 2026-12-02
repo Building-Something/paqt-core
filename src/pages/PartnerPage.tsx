@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, BarChart3, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, BadgePercent, BarChart3, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/feedback';
 import { MarketingFooter } from '../components/MarketingNav';
@@ -9,6 +9,8 @@ interface PartnerSummary {
   signups: number;
   paid_customers: number;
   first_purchase_revenue: number;
+  commission?: number;
+  commission_rate?: number;
   currency: string | null;
   conversion_rate: number;
 }
@@ -19,6 +21,7 @@ interface PartnerReferral {
   plan_name: string | null;
   amount: number | null;
   currency: string | null;
+  commission?: number | null;
   purchased_at: number | null;
   status: 'paid' | 'signed_up';
 }
@@ -46,6 +49,13 @@ function formatMoney(amount: number | null, currency: string | null): string {
   } catch {
     return `${(amount / 100).toFixed(2)} ${code}`;
   }
+}
+
+function formatPercent(rate: number): string {
+  return new Intl.NumberFormat(undefined, {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  }).format(rate);
 }
 
 function formatDate(value: number | null): string {
@@ -120,6 +130,8 @@ export function PartnerPage() {
     void load();
   }, [load]);
 
+  const commissionRate = report?.summary?.commission_rate ?? 0.25;
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background">
       <div className="relative flex-1 overflow-hidden">
@@ -178,7 +190,7 @@ export function PartnerPage() {
                 </Button>
               </div>
 
-              <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <Stat icon={<Users className="size-4" />} label="Signups" value={String(report.summary.signups)} />
                 <Stat
                   icon={<ShieldCheck className="size-4" />}
@@ -191,6 +203,11 @@ export function PartnerPage() {
                   value={formatMoney(report.summary.first_purchase_revenue, report.summary.currency)}
                 />
                 <Stat
+                  icon={<BadgePercent className="size-4" />}
+                  label={`Commission (${formatPercent(commissionRate)})`}
+                  value={formatMoney(report.summary.commission ?? 0, report.summary.currency)}
+                />
+                <Stat
                   icon={<ArrowRight className="size-4" />}
                   label="Conversion"
                   value={`${report.summary.conversion_rate.toFixed(1)}%`}
@@ -201,19 +218,21 @@ export function PartnerPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
                   <h2 className="text-sm font-semibold text-foreground">Referred customers</h2>
                   <span className="text-xs text-muted-foreground">
-                    Emails are masked. First subscription purchase only.
+                    Emails are masked. First subscription purchase only. Commission:{' '}
+                    {formatPercent(commissionRate)} of the first payment.
                   </span>
                 </div>
 
                 {report.referrals && report.referrals.length > 0 ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[640px] text-left text-sm">
+                    <table className="w-full min-w-[760px] text-left text-sm">
                       <thead className="bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
                         <tr>
                           <th className="px-4 py-2.5 font-medium">Customer</th>
                           <th className="px-4 py-2.5 font-medium">Signed up</th>
                           <th className="px-4 py-2.5 font-medium">Plan</th>
                           <th className="px-4 py-2.5 font-medium">First purchase</th>
+                          <th className="px-4 py-2.5 font-medium">Commission</th>
                           <th className="px-4 py-2.5 font-medium">Status</th>
                         </tr>
                       </thead>
@@ -232,6 +251,11 @@ export function PartnerPage() {
                             <td className="px-4 py-3 text-muted-foreground">
                               {row.status === 'paid'
                                 ? `${formatMoney(row.amount, row.currency)} · ${formatDate(row.purchased_at)}`
+                                : '—'}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-foreground">
+                              {row.status === 'paid'
+                                ? formatMoney(row.commission ?? 0, row.currency)
                                 : '—'}
                             </td>
                             <td className="px-4 py-3">

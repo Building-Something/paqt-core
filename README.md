@@ -119,9 +119,12 @@ Signed-out users can still run the whole workspace, but nothing persists to the 
 
 ## Marketing referral tracking
 
-Paqt can attribute new signups to a marketing agent and record the **first subscription purchase** of each referred user. This is tracking only: no commission, payout, or refund math runs here, and Razorpay paths are untouched (Polar `order.paid` is the only writer).
+Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **25% commission** owed on that first payment. Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
 
-The database side lives in `supabase/migrations/20261202000100_referral_tracking.sql` and creates `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the read-only report function.
+The database side lives in two migrations:
+
+- `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
+- `supabase/migrations/20261202000200_referral_commission.sql` — the per-agent `commission_rate` (default `0.25`), nearest-cent commission calculation, and commission fields in the portal report and admin view.
 
 ### Create an agent (SQL editor)
 
@@ -148,16 +151,26 @@ select public.paqt_rotate_marketing_agent_token('smiti');
 - **60-day window** from the original click. After that the stored code is discarded and a fresh click can start a new attribution.
 - **Captured at signup.** `AuthContext.signUp` forwards the code as Supabase user metadata; a trigger on `auth.users` writes one immutable `referrals` row. Existing users are never attributed retroactively, and a user cannot be re-attributed.
 - **First purchase only.** The Polar webhook calls `paqt_record_referral_sale` on `order.paid`; a unique constraint on the referral makes renewals and upgrades no-ops. Customers who sign up but never buy appear as `signed_up` with no amount.
-- **No refunds by design.** Paqt has no refund flow; a cancellation does not remove the recorded first sale.
+- **25% commission.** Each agent’s `commission_rate` defaults to `0.25`. Commission is `round(first_purchase_amount × commission_rate)` in minor units, so a $39.00 first payment earns $9.75 and a $59.00 payment earns $14.75. Renewals and upgrades earn nothing because they cannot create a `referral_sales` row.
+- **No refunds by design.** Paqt has no refund flow; a cancellation does not remove the recorded first sale or its commission.
 
 ### Agent portal
 
-Each agent gets a separate read-only link, for example `/partner/<64-hex-token>`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, status, signups, paid customers, revenue, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
+Each agent gets a separate read-only link, for example `/partner/<64-hex-token>`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, commission per sale, status, signups, paid customers, first-purchase revenue, total commission, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
 
 Admins can inspect every agent in the SQL editor:
 
 ```sql
-select * from public.marketing_agent_summary order by signups desc;
+select
+  code,
+  name,
+  commission_rate,
+  signups,
+  paid_customers,
+  first_purchase_revenue,
+  commission_owed
+from public.marketing_agent_summary
+order by commission_owed desc;
 ```
 
 Agents must never be given Supabase dashboard credentials or table access. Share only their `/partner/<token>` link.
