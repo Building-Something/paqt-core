@@ -9,7 +9,10 @@
  */
 import { createClient } from '@supabase/supabase-js';
 
-const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
+// New links look like `smiti-3f9a2c7b1d4e`: a recognizable agent-code prefix
+// plus 12 random hex characters. The original 64-hex tokens remain valid so
+// links handed out before the format changed keep working.
+const TOKEN_PATTERN = /^(?:[a-f0-9]{64}|[a-z0-9][a-z0-9_-]{0,39}-[a-f0-9]{12})$/;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 60;
 

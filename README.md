@@ -121,10 +121,11 @@ Signed-out users can still run the whole workspace, but nothing persists to the 
 
 Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **25% commission** owed on that first payment. Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
 
-The database side lives in two migrations:
+The database side lives in three migrations:
 
 - `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
 - `supabase/migrations/20261202000200_referral_commission.sql` — the per-agent `commission_rate` (default `0.25`), nearest-cent commission calculation, and commission fields in the portal report and admin view.
+- `supabase/migrations/20261202000300_short_portal_tokens.sql` — short, typeable portal links such as `/partner/smiti-3f9a2c7b1d4e`.
 
 ### Create an agent (SQL editor)
 
@@ -132,12 +133,20 @@ The database side lives in two migrations:
 select public.paqt_create_marketing_agent('smiti', 'Smiti Sharma', 'smiti@example.com');
 ```
 
-The result includes `portal_token` and `portal_path` **once** — copy the link before dismissing it. Only a SHA-256 hash is stored, so the raw token cannot be recovered later. The agent's link is:
+The result includes `portal_token` and `portal_path` **once** — copy the link before dismissing it. Only a SHA-256 hash is stored, so the raw token cannot be recovered later. The agent's referral link is:
 
 ```
 https://<your-domain>/?ref=smiti
 https://<your-domain>/r/smiti
 ```
+
+Their portal link is short and typeable:
+
+```
+https://<your-domain>/partner/smiti-3f9a2c7b1d4e
+```
+
+The `smiti-` prefix comes from the agent code; the 12 random hex characters are the secret. Legacy 64-character portal links still work, but rotating an agent switches them to the short format.
 
 `?=smiti` is also accepted for compatibility with short links. Codes are lowercase letters/digits/`_`/`-`, 2–40 characters. To revoke a leaked link (referrals and sales stay attached to the agent), run:
 
@@ -156,7 +165,7 @@ select public.paqt_rotate_marketing_agent_token('smiti');
 
 ### Agent portal
 
-Each agent gets a separate read-only link, for example `/partner/<64-hex-token>`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, commission per sale, status, signups, paid customers, first-purchase revenue, total commission, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
+Each agent gets a separate read-only link, for example `/partner/smiti-3f9a2c7b1d4e`. `GET /api/partner/report/:token` hashes the token, calls the `security definer` report function with the service role, and returns only that agent's data: masked emails, signup date, plan, first-purchase amount/currency, commission per sale, status, signups, paid customers, first-purchase revenue, total commission, and conversion rate. The browser never gets a Supabase key, and the endpoint is rate-limited, `no-store`, and `noindex`. Revoked and unknown tokens both return 404.
 
 Admins can inspect every agent in the SQL editor:
 
