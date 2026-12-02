@@ -121,6 +121,8 @@ Signed-out users can still run the whole workspace, but nothing persists to the 
 
 Paqt can attribute new signups to a marketing agent, record the **first subscription purchase** of each referred user, and calculate the **per-agent commission** owed on that first payment. Each agent has their own rate (25% by default; commonly 10% or 15%). Commission is gross (no payment-fee or tax deduction), rounded to the nearest cent. There is no payout ledger and no refund math; Razorpay paths are untouched (Polar `order.paid` is the only writer).
 
+For copy-paste SQL to create, update, inspect, and retire agents, see **[docs/PARTNER_SQL.md](docs/PARTNER_SQL.md)**.
+
 The database side lives in these migrations:
 
 - `supabase/migrations/20261202000100_referral_tracking.sql` — `marketing_agents`, `referrals`, `referral_sales`, the signup trigger, and the report function.
