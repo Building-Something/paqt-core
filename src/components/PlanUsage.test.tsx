@@ -52,6 +52,65 @@ function renderCard() {
   );
 }
 
+/** A 7-day trial with the given meters and deadline. */
+function trialUsage(overrides: Record<string, unknown> = {}) {
+  const endsAt = Date.now() + 6 * 24 * 60 * 60 * 1000;
+  return {
+    signedIn: true,
+    status: 'trialing',
+    billingStatus: 'trialing',
+    planId: 'trial',
+    planName: 'Free Trial',
+    periodStart: Date.now(),
+    periodEnd: endsAt,
+    analysis: { used: 0, quota: 2, remaining: 2 },
+    draft: { used: 0, quota: 1, remaining: 1 },
+    credits: null,
+    isTrial: true,
+    trialEndsAt: endsAt,
+    ...overrides,
+  };
+}
+
+describe('PlanUsageCard free trial', () => {
+  beforeEach(() => {
+    manageMock.mockReset();
+  });
+
+  it('shows the trial meters and days left', async () => {
+    usage = trialUsage();
+    renderCard();
+
+    expect(await screen.findByText(/Free Trial · 6 days left/)).toBeTruthy();
+    expect(screen.getByText('Reviews on trial')).toBeTruthy();
+    expect(screen.getByText('Composes on trial')).toBeTruthy();
+    // A trial is not a provider subscription, so it must never call billing.
+    expect(manageMock).not.toHaveBeenCalled();
+    // There is nothing to cancel on a trial.
+    expect(screen.queryByRole('button', { name: /Cancel subscription/ })).toBeNull();
+  });
+
+  it('shows the ended state with a way to upgrade', async () => {
+    const endedAt = Date.now() - 24 * 60 * 60 * 1000;
+    usage = trialUsage({
+      status: 'expired',
+      billingStatus: 'expired',
+      periodEnd: endedAt,
+      trialEndsAt: endedAt,
+      analysis: { used: 2, quota: 2, remaining: 0 },
+      draft: { used: 1, quota: 1, remaining: 0 },
+    });
+    renderCard();
+
+    expect(await screen.findByText(/Your free trial ended on/)).toBeTruthy();
+    expect(
+      screen.getByText(/Your free trial has ended\. Choose a plan below/),
+    ).toBeTruthy();
+    expect(screen.getAllByText('Trial quota used up', { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Cancel subscription/ })).toBeNull();
+  });
+});
+
 describe('PlanUsageCard cancel states', () => {
   beforeEach(() => {
     manageMock.mockReset();

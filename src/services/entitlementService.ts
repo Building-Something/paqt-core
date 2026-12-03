@@ -30,6 +30,10 @@ export interface UsageSnapshot {
   analysis: MeterInfo;
   draft: MeterInfo;
   credits: number | null;
+  /** True while the account is on the one-time free trial (active or expired). */
+  isTrial: boolean;
+  /** Trial deadline in ms epoch; null for non-trial accounts. */
+  trialEndsAt: number | null;
 }
 
 export const NO_USAGE: UsageSnapshot = {
@@ -48,6 +52,8 @@ export const NO_USAGE: UsageSnapshot = {
   analysis: { used: 0, quota: 0, remaining: 0 },
   draft: { used: 0, quota: 0, remaining: 0 },
   credits: null,
+  isTrial: false,
+  trialEndsAt: null,
 };
 
 function toFiniteNumber(value: unknown, fallback: number | null): number | null {
@@ -106,6 +112,8 @@ export function normalizeUsage(raw: unknown): UsageSnapshot {
     analysis: normalizeMeter(value.analysis),
     draft: normalizeMeter(value.draft),
     credits: value.credits === null || value.credits === undefined ? null : Number(value.credits),
+    isTrial: value.is_trial === true || value.isTrial === true,
+    trialEndsAt: toMs(value.trial_ends_at ?? value.trialEndsAt),
   };
 }
 
@@ -140,6 +148,23 @@ export function isPlanActive(usage: UsageSnapshot): boolean {
 /** True when the plan is active but scheduled to cancel at the end of the period. */
 export function isPlanCanceling(usage: UsageSnapshot): boolean {
   return usage.signedIn && usage.status === 'canceling';
+}
+
+/** True while the account is on the free trial, whether or not it has expired. */
+export function isTrialAccount(usage: UsageSnapshot): boolean {
+  return usage.signedIn && usage.isTrial;
+}
+
+/** Whole days left on the trial; 0 once it has expired. */
+export function trialDaysLeft(usage: UsageSnapshot): number {
+  if (!usage.isTrial || usage.trialEndsAt == null) {
+    return 0;
+  }
+  const remaining = usage.trialEndsAt - Date.now();
+  if (remaining <= 0) {
+    return 0;
+  }
+  return Math.max(1, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
 }
 
 /** True when the given metered operation can start right now. */

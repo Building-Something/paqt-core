@@ -3,6 +3,8 @@ import {
   normalizeUsage,
   isPlanActive,
   isPlanCanceling,
+  isTrialAccount,
+  trialDaysLeft,
   canRun,
   pendingChangeMessage,
   upgradeMessage,
@@ -37,6 +39,8 @@ function activePlan(overrides: Partial<UsageSnapshot> = {}): UsageSnapshot {
     analysis: { used: 3, quota: 5, remaining: 2 },
     draft: { used: 0, quota: 5, remaining: 5 },
     credits: null,
+    isTrial: false,
+    trialEndsAt: null,
     ...overrides,
   };
 }
@@ -183,6 +187,69 @@ describe('canRun', () => {
     expect(canRun({ ...business, credits: 10 }, 'analysis')).toBe(true);
     expect(canRun({ ...business, credits: 0 }, 'analysis')).toBe(false);
     expect(canRun({ ...business, credits: 0 }, 'draft')).toBe(false);
+  });
+});
+
+describe('free trial', () => {
+  function trialPlan(overrides: Partial<UsageSnapshot> = {}): UsageSnapshot {
+    const now = Date.now();
+    return activePlan({
+      status: 'trialing',
+      billingStatus: 'trialing',
+      planId: 'trial',
+      planName: 'Free Trial',
+      periodStart: now,
+      periodEnd: now + 7 * 24 * 60 * 60 * 1000,
+      analysis: { used: 0, quota: 2, remaining: 2 },
+      draft: { used: 0, quota: 1, remaining: 1 },
+      isTrial: true,
+      trialEndsAt: now + 7 * 24 * 60 * 60 * 1000,
+      ...overrides,
+    });
+  }
+
+  it('normalizes trial fields from the RPC payload', () => {
+    const usage = normalizeUsage({
+      signed_in: true,
+      status: 'trialing',
+      plan_id: 'trial',
+      plan_name: 'Free Trial',
+      period_end: 1_800_000_000_000,
+      analysis: { used: 0, quota: 2, remaining: 2 },
+      draft: { used: 0, quota: 1, remaining: 1 },
+      is_trial: true,
+      trial_ends_at: 1_800_000_000_000,
+    });
+    expect(usage.isTrial).toBe(true);
+    expect(usage.trialEndsAt).toBe(1_800_000_000_000);
+    expect(canRun(usage, 'analysis')).toBe(true);
+    expect(canRun(usage, 'draft')).toBe(true);
+  });
+
+  it('is active until the trial deadline, then inactive', () => {
+    expect(isPlanActive(trialPlan())).toBe(true);
+    expect(isTrialAccount(trialPlan())).toBe(true);
+    expect(isPlanActive(trialPlan({ periodEnd: Date.now() - 1000, trialEndsAt: Date.now() - 1000 }))).toBe(
+      false,
+    );
+    expect(isTrialAccount(trialPlan({ periodEnd: Date.now() - 1000 }))).toBe(true);
+  });
+
+  it('reports whole days left and zero once expired', () => {
+    const now = Date.now();
+    expect(trialDaysLeft(trialPlan({ trialEndsAt: now + 6.2 * 24 * 60 * 60 * 1000 }))).toBe(7);
+    expect(trialDaysLeft(trialPlan({ trialEndsAt: now - 1000 }))).toBe(0);
+    expect(trialDaysLeft(activePlan())).toBe(0);
+  });
+
+  it('exhausts each trial meter independently', () => {
+    const usedReviews = trialPlan({ analysis: { used: 2, quota: 2, remaining: 0 } });
+    expect(canRun(usedReviews, 'analysis')).toBe(false);
+    expect(canRun(usedReviews, 'draft')).toBe(true);
+
+    const usedCompose = trialPlan({ draft: { used: 1, quota: 1, remaining: 0 } });
+    expect(canRun(usedCompose, 'draft')).toBe(false);
+    expect(canRun(usedCompose, 'analysis')).toBe(true);
   });
 });
 

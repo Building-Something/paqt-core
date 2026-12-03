@@ -47,9 +47,11 @@ export function isTerminalStatus(status: PaqtStatus): boolean {
  * Polar status -> Paqt status.
  *
  * `incomplete` is a checkout that has not been paid, so it grants nothing and
- * becomes `authenticating`. `trialing` is treated the same way: Paqt has no free
- * trial, and mapping it to `authenticating` means an unexpected trial fails
- * closed rather than handing out a plan nobody bought.
+ * becomes `authenticating`. `trialing` is treated the same way: Paqt's free
+ * trial is granted internally at signup and never travels through Polar, so a
+ * Polar trial means an unexpected provider-side trial. Mapping it to
+ * `authenticating` keeps that failing closed rather than handing out a plan
+ * nobody bought.
  *
  * `unpaid` means Polar exhausted its retries and revoked benefits. It maps to
  * `past_due` rather than `canceled` for the same reason Razorpay's `halted` does:

@@ -15,6 +15,9 @@ import { formatRelativeTime, type HistoryEntry } from '../services/historyServic
 import type { RiskLevel } from '../types';
 import { EmptyState } from '../components/EmptyState';
 import { PlanUsageChip, PlanUsageCard } from '../components/PlanUsage';
+import { useUpgrade } from '../components/UpgradeDialog';
+import { useEntitlement } from '../contexts/EntitlementContext';
+import { isPlanActive, isTrialAccount } from '../services/entitlementService';
 import { ScoreBadge } from '../components/ScoreBadge';
 import { CheckpointList } from '../components/CheckpointList';
 import { PreviewThumb } from '../components/PreviewThumb';
@@ -283,6 +286,11 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const { entries, remove, clearAll } = useHistory();
   const { fileName, record, progress } = useAnalysis();
+  const { usage } = useEntitlement();
+  const { promptUpgrade } = useUpgrade();
+
+  const trialEnded =
+    usage.signedIn && isTrialAccount(usage) && !isPlanActive(usage);
 
   const analyses = entries.filter((entry) => entry.kind === 'analysis');
   const drafts = entries.filter((entry) => entry.kind === 'draft');
@@ -355,6 +363,32 @@ export function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {trialEnded ? (
+        <div className="mt-6 flex flex-wrap items-center gap-3 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="rounded-md bg-primary/10 p-2 text-primary">
+              <Gauge className="size-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">Your free trial has ended</p>
+              <p className="text-xs text-muted-foreground">
+                {usage.trialEndsAt
+                  ? `The 7-day trial ended on ${new Date(usage.trialEndsAt).toLocaleDateString(
+                      undefined,
+                      { day: 'numeric', month: 'short', year: 'numeric' },
+                    )}. `
+                  : ''}
+                Pick a plan to keep reviewing and composing contracts.
+              </p>
+            </div>
+          </div>
+          <Button className="ml-auto" onClick={() => promptUpgrade('plan')}>
+            Choose a plan
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
 
       {fileName || record ? (
         <div className="mt-6 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-sm">
