@@ -17,6 +17,9 @@ import {
   PLANS,
   BUSINESS_PLAN,
   isPaidPeriodReplacement,
+  isPlanActive,
+  isTrialAccount,
+  trialDaysLeft,
   reconciledMessage,
   paidPeriodReplacementMessage,
   scheduledChangeMessage,
@@ -90,16 +93,35 @@ export function UpgradeDialog({
 
   const hasPlan = Boolean(usage.planId);
   const isBusiness = usage.planId === 'business';
-  const reasonTitle: Record<UpgradeReason, string> = {
-    analysis: 'Monthly analysis quota reached',
-    draft: 'Monthly draft quota reached',
-    plan: 'This feature needs a plan',
-  };
-  const reasonBody: Record<UpgradeReason, string> = {
-    analysis: 'You have no analysis credits left on your current plan this month.',
-    draft: 'You have no draft credits left on your current plan this month.',
-    plan: 'Subscribe to a plan to analyze contracts, compose drafts, and chat about them.',
-  };
+  const trial = isTrialAccount(usage);
+  const trialActive = trial && isPlanActive(usage);
+  const trialDays = trialDaysLeft(usage);
+  const reasonTitle: Record<UpgradeReason, string> = trial
+    ? {
+        analysis: trialActive ? 'Trial reviews used up' : 'Your free trial has ended',
+        draft: trialActive ? 'Trial compose used up' : 'Your free trial has ended',
+        plan: trialActive ? 'Upgrade from your free trial' : 'Your free trial has ended',
+      }
+    : {
+        analysis: 'Monthly analysis quota reached',
+        draft: 'Monthly draft quota reached',
+        plan: 'This feature needs a plan',
+      };
+  const reasonBody: Record<UpgradeReason, string> = trial
+    ? {
+        analysis: trialActive
+          ? `You have used both contract reviews in your free trial${trialDays ? ` (${trialDays} ${trialDays === 1 ? 'day' : 'days'} left)` : ''}. Subscribe to keep reviewing.`
+          : 'Your free trial has ended. Subscribe to keep analyzing contracts.',
+        draft: trialActive
+          ? `You have used the contract compose in your free trial${trialDays ? ` (${trialDays} ${trialDays === 1 ? 'day' : 'days'} left)` : ''}. Subscribe to keep composing.`
+          : 'Your free trial has ended. Subscribe to keep composing contracts.',
+        plan: 'Subscribe to a plan to keep analyzing contracts, composing drafts, and chatting about them.',
+      }
+    : {
+        analysis: 'You have no analysis credits left on your current plan this month.',
+        draft: 'You have no draft credits left on your current plan this month.',
+        plan: 'Subscribe to a plan to analyze contracts, compose drafts, and chat about them.',
+      };
 
   async function handleCheckout(planId: string, confirmReplacingPaidPeriod = false) {
     setBusyPlan(planId);
@@ -210,8 +232,18 @@ export function UpgradeDialog({
         <div className="space-y-6 px-6 py-6">
           {hasPlan && !isBusiness ? (
             <div className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
-              <MeterBar label="Analyses this month" used={usage.analysis.used} quota={usage.analysis.quota} icon={ScanSearch} />
-              <MeterBar label="Drafts this month" used={usage.draft.used} quota={usage.draft.quota} icon={FilePenLine} />
+              <MeterBar
+                label={trial ? 'Reviews on trial' : 'Analyses this month'}
+                used={usage.analysis.used}
+                quota={usage.analysis.quota}
+                icon={ScanSearch}
+              />
+              <MeterBar
+                label={trial ? 'Composes on trial' : 'Drafts this month'}
+                used={usage.draft.used}
+                quota={usage.draft.quota}
+                icon={FilePenLine}
+              />
             </div>
           ) : null}
 

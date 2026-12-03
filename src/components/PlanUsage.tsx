@@ -19,6 +19,8 @@ resumeSubscription,
   isPlanActive,
   cancelMessage,
   isPlanCanceling,
+  isTrialAccount,
+  trialDaysLeft,
   type CheckoutError,
 } from '../services/entitlementService';
 import { Button } from './ui/button';
@@ -54,12 +56,14 @@ function UsageBlock({
   quota,
   remaining,
   icon: Icon,
+  scope = 'this month',
 }: {
   label: string;
   used: number;
   quota: number | null;
   remaining: number | null;
   icon: typeof ScanSearch;
+  scope?: string;
 }) {
   const pct = quota && quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
   const exhausted = quota !== null && used >= quota;
@@ -77,7 +81,7 @@ function UsageBlock({
         >
           {used}
         </span>
-        <span className="text-sm text-muted-foreground">of {quota ?? '∞'} this month</span>
+        <span className="text-sm text-muted-foreground">of {quota ?? '∞'} {scope}</span>
       </div>
       <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
         <div
@@ -87,7 +91,11 @@ function UsageBlock({
       </div>
       {remaining !== null ? (
         <p className={`mt-2 text-xs ${exhausted ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
-          {exhausted ? 'Monthly quota used up' : `${remaining} remaining this month`}
+          {exhausted
+            ? scope === 'this month'
+              ? 'Monthly quota used up'
+              : 'Trial quota used up'
+            : `${remaining} remaining ${scope}`}
         </p>
       ) : null}
     </div>
@@ -131,6 +139,23 @@ export function PlanUsageChip() {
 
   if (!usage.signedIn) {
     return null;
+  }
+
+  if (isTrialAccount(usage)) {
+    const active = isPlanActive(usage);
+    const days = trialDaysLeft(usage);
+    const reviews = usage.analysis.remaining ?? 0;
+    return (
+      <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">Free trial</span>
+        <span className="tabular-nums">
+          {reviews} review{reviews === 1 ? '' : 's'} · {usage.draft.remaining ?? 0} compose
+        </span>
+        <span className={active ? 'font-medium text-primary' : 'font-medium text-destructive'}>
+          {active ? `${days}d left` : 'Ended'}
+        </span>
+      </span>
+    );
   }
 
   if (!isPlanActive(usage)) {
@@ -186,6 +211,10 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
 
   const active = isPlanActive(usage);
   const canceling = isPlanCanceling(usage);
+  const trial = isTrialAccount(usage);
+  const trialActive = trial && active;
+  const trialEnded = trial && !active;
+  const trialDays = trialDaysLeft(usage);
   // Set when Razorpay has closed the subscription but Paqt is still honouring the
   // paid period: resuming is impossible, so the UI must not offer "Keep my plan".
   // The `status` probe below seeds this from the server's durable `provider_ended`
@@ -216,6 +245,10 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
   // attempted when the profile claims no live plan, so free users pay nothing.
   useEffect(() => {
     if (loading || !usage.signedIn) {
+      return;
+    }
+    // A trial is not a provider subscription, so there is nothing to reconcile.
+    if (usage.isTrial) {
       return;
     }
     // A cancelling subscription still counts as active, so this probe used to skip
@@ -354,36 +387,48 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
         <div>
           <h2 className="text-sm font-semibold text-foreground">Plan &amp; billing</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {canceling
-              ? `${usage.planName ?? 'Your plan'} stays active until ${new Date(
-                  usage.periodEnd ?? Date.now(),
-                ).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}${
-                  // "will not renew" next to a booked switch reads like access is
-                  // about to lapse, so name where it goes instead.
-                  switching
-                    ? ` · then switches to ${usage.pendingPlanName ?? 'your new plan'}`
-                    : // Razorpay has closed the subscription, so unlike a scheduled
-                      // cancellation this one cannot be undone from here.
-                      providerEnded
-                      ? ' · will not renew'
-                      : ' · cancelled'
+            {trialEnded
+              ? `Your free trial ended${
+                  usage.trialEndsAt
+                    ? ` on ${new Date(usage.trialEndsAt).toLocaleDateString(undefined, {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}`
+                    : ''
                 }`
-              : active
-                ? `${usage.planName ?? 'Active plan'}${
-                    usage.periodEnd
-                      ? ` · resets ${new Date(usage.periodEnd).toLocaleDateString(undefined, {
-                          day: 'numeric',
-                          month: 'short',
-                        })}`
-                      : ' · resets every month'
+              : canceling
+                ? `${usage.planName ?? 'Your plan'} stays active until ${new Date(
+                    usage.periodEnd ?? Date.now(),
+                  ).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}${
+                    // "will not renew" next to a booked switch reads like access is
+                    // about to lapse, so name where it goes instead.
+                    switching
+                      ? ` · then switches to ${usage.pendingPlanName ?? 'your new plan'}`
+                      : // Razorpay has closed the subscription, so unlike a scheduled
+                        // cancellation this one cannot be undone from here.
+                        providerEnded
+                        ? ' · will not renew'
+                        : ' · cancelled'
                   }`
-                : 'Subscribe to unlock analyses and drafts'}
+                : trialActive
+                  ? `Free Trial · ${trialDays} ${trialDays === 1 ? 'day' : 'days'} left`
+                  : active
+                    ? `${usage.planName ?? 'Active plan'}${
+                        usage.periodEnd
+                          ? ` · resets ${new Date(usage.periodEnd).toLocaleDateString(undefined, {
+                              day: 'numeric',
+                              month: 'short',
+                            })}`
+                          : ' · resets every month'
+                      }`
+                    : 'Subscribe to unlock analyses and drafts'}
           </p>
           {pendingChange && !switching ? (
             <p className="mt-1 text-xs text-muted-foreground">{pendingChange}</p>
           ) : null}
         </div>
-        {usage.signedIn && active && usage.planId !== 'business' && !switching ? (
+        {usage.signedIn && active && usage.planId !== 'business' && !trial && !switching ? (
           // Once Razorpay has closed the subscription there is nothing left to
           // resume or cancel, and a dedicated "Resubscribe" button was a trap: it
           // started a second Individual running from the period boundary while
@@ -432,13 +477,13 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
           ) : compact ? (
             <>
               <Meter
-                label="Analyses this month"
+                label={trial ? 'Reviews on trial' : 'Analyses this month'}
                 used={usage.analysis.used}
                 quota={usage.analysis.quota}
                 icon={ScanSearch}
               />
               <Meter
-                label="Drafts this month"
+                label={trial ? 'Composes on trial' : 'Drafts this month'}
                 used={usage.draft.used}
                 quota={usage.draft.quota}
                 icon={FilePenLine}
@@ -447,17 +492,19 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
           ) : (
             <>
               <UsageBlock
-                label="Analyses this month"
+                label={trial ? 'Reviews on trial' : 'Analyses this month'}
                 used={usage.analysis.used}
                 quota={usage.analysis.quota}
                 remaining={usage.analysis.remaining}
+                scope={trial ? 'on trial' : 'this month'}
                 icon={ScanSearch}
               />
               <UsageBlock
-                label="Drafts this month"
+                label={trial ? 'Composes on trial' : 'Drafts this month'}
                 used={usage.draft.used}
                 quota={usage.draft.quota}
                 remaining={usage.draft.remaining}
+                scope={trial ? 'on trial' : 'this month'}
                 icon={FilePenLine}
               />
             </>
@@ -471,9 +518,15 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
         </p>
       )}
 
-      {!active || canceling ? (
+      {!active || canceling || trial ? (
         <div className="mt-4">
-          {canceling ? (
+          {trial ? (
+            <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+              {trialActive
+                ? 'Your free trial includes 2 contract reviews and 1 contract compose. Upgrade any time — nothing is charged until you choose a plan.'
+                : 'Your free trial has ended. Choose a plan below to keep analyzing and composing contracts.'}
+            </p>
+          ) : canceling ? (
             <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
               {switching ? (
                 <>
@@ -525,11 +578,15 @@ export function PlanUsageCard({ compact = false }: { compact?: boolean }) {
       {!compact ? (
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-3">
           <p className="text-xs text-muted-foreground">
-            {canceling
-              ? `Access until ${usage.periodEnd ? new Date(usage.periodEnd).toLocaleDateString() : 'the end of this month'}.`
-              : usage.periodEnd
-                ? `Resets ${new Date(usage.periodEnd).toLocaleDateString()}.`
-                : 'Resets monthly.'}{' '}
+            {trial
+              ? trialActive
+                ? `Trial ends ${usage.trialEndsAt ? new Date(usage.trialEndsAt).toLocaleDateString() : 'soon'}.`
+                : 'Your free trial has ended.'
+              : canceling
+                ? `Access until ${usage.periodEnd ? new Date(usage.periodEnd).toLocaleDateString() : 'the end of this month'}.`
+                : usage.periodEnd
+                  ? `Resets ${new Date(usage.periodEnd).toLocaleDateString()}.`
+                  : 'Resets monthly.'}{' '}
             Chat and draft revisions are always unlimited.
           </p>
           <button

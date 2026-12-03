@@ -209,6 +209,18 @@ order by commission_owed desc;
 
 Agents must never be given Supabase dashboard credentials or table access. Share only their `/partner/<token>` link.
 
+## Free trial
+
+Every new account gets a **one-time, 7-day free trial** with **2 contract reviews** (analysis runs) and **1 contract compose** (draft run). The trial starts when the account is created and is provisioned by a trigger on `auth.users`, so it cannot be skipped and the account has entitlement before its first request.
+
+- **One grant per account.** `trial_grants` is keyed by user and never re-created; cancelling and resubscribing does not re-grant it.
+- **A real entitlement, not a UI flag.** `paqt_sync_entitlement` projects an active grant as `plan_id = 'trial'`, `status = 'trialing'`, so the existing `paqt_consume` gate enforces the 2/1 quotas with no separate code path.
+- **Paid always wins.** The first live subscription permanently stamps `converted_at`; the trial can never come back after a paid plan lapses.
+- **Expiry is visible, not a lockout.** An expired grant stays attached to the profile with `status = 'expired'`, so the dashboard can say "trial ended" and offer an upgrade instead of hiding the account's history.
+- The `trial` row in `public.plans` is internal (`is_active = false`, no price) and is not purchasable.
+
+The database side lives in `supabase/migrations/20261203000100_free_trial.sql`.
+
 ## AI rate limiting
 
 The Groq free plan publishes tight limits for `openai/gpt-oss-120b`: 30 requests/min, 1,000 requests/day, and **8K tokens/min (TPM)**. Paqt applies defense-in-depth so those limits surface as slow-but-working, not hard failures:
