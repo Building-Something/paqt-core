@@ -7,7 +7,7 @@ import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { useAuth } from '../contexts/AuthContext';
 import { useEntitlement } from '../contexts/EntitlementContext';
-import { beginCheckout, isPaidPeriodReplacement, manageSubscription, openRazorpayCheckout, paidPeriodReplacementMessage, reconciledMessage, scheduledChangeMessage, PLANS, BUSINESS_PLAN, type CheckoutError } from '../services/entitlementService';
+import { beginCheckout, isPaidPeriodReplacement, isPlanActive, isTrialAccount, trialDaysLeft, manageSubscription, openRazorpayCheckout, paidPeriodReplacementMessage, reconciledMessage, scheduledChangeMessage, PLANS, BUSINESS_PLAN, type CheckoutError } from '../services/entitlementService';
 import { useToast } from '../contexts/ToastContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -66,6 +66,13 @@ export function PricingPage() {
   } | null>(null);
 
   const signedIn = Boolean(session);
+  const trial = isTrialAccount(usage);
+  const trialActive = trial && isPlanActive(usage);
+  const trialEnded = trial && !isPlanActive(usage);
+  const trialDays = trialDaysLeft(usage);
+  // A live paid plan supersedes the one-time trial, so the trial banner is only
+  // useful to visitors, trial users, and accounts that never had one.
+  const paidActive = isPlanActive(usage) && !trial;
 
   async function handleChoose(planId: string, confirmReplacingPaidPeriod = false) {
     setBusyPlan(planId);
@@ -150,7 +157,81 @@ export function PricingPage() {
           </p>
         </div>
 
-        <div className="mt-10 grid gap-4 md:grid-cols-2">
+        {!paidActive ? (
+          <Card data-testid="pricing-trial" className="mt-10 border-primary/40 bg-primary/5 p-6">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-primary">
+                  <Sparkles className="size-3" aria-hidden="true" />
+                  {trialEnded ? 'Trial ended' : signedIn && !trial ? 'Get started' : '7-day free trial'}
+                </span>
+                <h2 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
+                  {trialActive
+                    ? `You're on the free trial — ${trialDays} ${trialDays === 1 ? 'day' : 'days'} left`
+                    : trialEnded
+                      ? 'Your free trial has ended'
+                      : signedIn
+                        ? 'Choose a plan to get started'
+                        : 'Try Paqt before you pay'}
+                </h2>
+                <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                  {trialEnded
+                    ? 'Pick a plan below to keep reviewing and composing contracts. Nothing was charged automatically.'
+                    : trialActive
+                      ? `Your trial includes 2 contract reviews and 1 contract compose${
+                          usage.trialEndsAt
+                            ? ` until ${new Date(usage.trialEndsAt).toLocaleDateString(undefined, {
+                                day: 'numeric',
+                                month: 'short',
+                              })}`
+                            : ''
+                        }. Upgrade any time — nothing is charged until you choose a plan.`
+                      : signedIn
+                        ? 'Your account has no active plan yet. Pick a plan below to start reviewing and composing contracts.'
+                        : 'Every new account starts with 2 contract reviews and 1 contract compose, free for 7 days. No card required, and nothing is charged when it ends.'}
+                </p>
+                {!trialEnded && (!signedIn || trial) ? (
+                  <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+                    {['2 contract reviews', '1 contract compose', 'Unlimited chat & revisions'].map(
+                      (item) => (
+                        <li key={item} className="flex items-center gap-1.5">
+                          <Check className="size-3.5 text-primary" aria-hidden="true" />
+                          {item}
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                ) : null}
+              </div>
+              <div className="shrink-0">
+                {!signedIn ? (
+                  <Button asChild>
+                    <Link to="/signup">
+                      Start free trial
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                ) : trialActive ? (
+                  <Button asChild variant="outline">
+                    <Link to="/dashboard">
+                      View your trial
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button asChild>
+                    <a href="#plans">
+                      Choose a plan
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </a>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Card>
+        ) : null}
+
+        <div id="plans" className="mt-4 grid scroll-mt-24 gap-4 md:grid-cols-2">
           {PLANS.map((plan) => {
             const isCurrent = usage.planId === plan.id;
             return (
@@ -212,6 +293,14 @@ export function PricingPage() {
         <Card className="mt-8 p-6">
           <p className="text-sm font-semibold text-foreground">Frequently asked</p>
           <dl className="mt-3 flex flex-col gap-4 text-sm">
+            <div>
+              <dt className="font-medium text-foreground">Is there a free trial?</dt>
+              <dd className="mt-0.5 leading-relaxed text-muted-foreground">
+                Yes. Every new account starts with a 7-day free trial that includes 2 contract
+                reviews and 1 contract compose. No card is required, and nothing is charged
+                automatically when it ends — choose a plan only if you want to keep going.
+              </dd>
+            </div>
             <div>
               <dt className="font-medium text-foreground">What counts as an analysis?</dt>
               <dd className="mt-0.5 leading-relaxed text-muted-foreground">
